@@ -156,3 +156,26 @@ run "homepage_is_unprivileged_lxc_on_pve_with_free_ip" {
     error_message = "Homepage LXC must have its own VMID."
   }
 }
+
+run "weekly_backup_covers_every_guest_in_code" {
+  command = plan
+
+  assert {
+    condition = toset(proxmox_backup_job.weekly.vmid) == toset(concat(
+      ["9000", "107", "8100"],
+      [for n in var.k3s_nodes : tostring(n.vm_id)],
+      [for c in proxmox_virtual_environment_container.service : tostring(c.vm_id)],
+    ))
+    error_message = "The vzdump job must back up the template, k3s VMs, service LXCs, Homepage and Immich."
+  }
+
+  assert {
+    condition     = !contains(proxmox_backup_job.weekly.vmid, "8000")
+    error_message = "The unmanaged media LXC 8000 must not be in the backup job."
+  }
+
+  assert {
+    condition     = proxmox_backup_job.weekly.enabled && proxmox_backup_job.weekly.prune_backups["keep-last"] == "2"
+    error_message = "The backup job must be enabled and keep the last 2 backups."
+  }
+}

@@ -1,0 +1,25 @@
+- name: Allow only key-based SSH logins
+  ansible.builtin.template:
+    src: sshd-key-only.conf.j2
+    dest: /etc/ssh/sshd_config.d/01-key-only.conf
+    owner: root
+    group: root
+    mode: "0644"
+    validate: /usr/sbin/sshd -t -f %s
+  notify: Restart sshd
+
+# sshd -T reads the files on disk, so this checks the config the reload will load.
+- name: Check the effective sshd settings
+  ansible.builtin.command: /usr/sbin/sshd -T
+  register: ssh_hardening_effective
+  changed_when: false
+  check_mode: false
+  when: not ansible_check_mode
+
+- name: Fail if password login is still enabled
+  when: not ansible_check_mode
+  ansible.builtin.assert:
+    that:
+      - "'passwordauthentication no' in ssh_hardening_effective.stdout_lines"
+      - "'kbdinteractiveauthentication no' in ssh_hardening_effective.stdout_lines"
+    quiet: true

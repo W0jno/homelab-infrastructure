@@ -2,23 +2,21 @@ homepage_dir: /opt/homepage
 homepage_version: v2.8.0
 homepage_port: 3000
 homepage_title: Homelab
-# Host headers the dashboard accepts: direct IP and the NPM name.
-homepage_allowed_hosts: "{{ inventory_hostname }}:{{ homepage_port }},homepage.home"
+# Host header the dashboard accepts: direct IP (no reverse proxy in front of it).
+homepage_allowed_hosts: "{{ inventory_hostname }}:{{ homepage_port }}"
 
 homepage_k3s_nodeport_host: "{{ groups['k3s_master'][0] }}"
 
 # Single source of truth for the dashboard tiles: only the services described in
 # the thesis (checked by tests/static/test_architecture.py).
-#   href        - what the tile opens: NPM/public DNS name where one exists, else IP
-#   monitor_url - what the status dot checks: the service directly by IP, so a
-#                 broken proxy does not turn every tile red (default: href)
+#   href        - what the tile opens: public DNS name where one exists, else IP
+#   monitor_url - what the status dot checks, when it differs from href (default: href)
 #   monitor     - false for info-only tiles
 homepage_services:
   - group: Proxmox
     items:
       - name: pve
-        href: https://proxmox.home
-        monitor_url: https://192.168.1.122:8006
+        href: https://192.168.1.122:8006
         description: ProDesk 1 - k3s VM + LXC
         icon: proxmox.svg
       - name: pve2
@@ -57,11 +55,6 @@ homepage_services:
         icon: immich.svg
   - group: Siec
     items:
-      - name: Nginx Proxy Manager
-        href: http://proxy.home
-        monitor_url: http://192.168.1.30:81
-        description: Reverse proxy, HTTPS w LAN
-        icon: nginx-proxy-manager.svg
       - name: Pi-hole
         href: http://192.168.1.27/admin
         description: Lokalny DNS + blokowanie reklam (Raspberry Pi)

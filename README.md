@@ -28,7 +28,7 @@ Terraform provisions Ubuntu VMs (k3s) and a Debian LXC (Homepage) on node `pve`,
 
 | Host | Role | IP | Notes | In code |
 |------|------|----|-------|---------|
-| `pve` | Proxmox node (ProDesk 1) | `192.168.1.122` | k3s VMs, Homepage + service LXCs; UI `https://proxmox.home` | — |
+| `pve` | Proxmox node (ProDesk 1) | `192.168.1.122` | k3s VMs, Homepage + service LXCs; UI `https://192.168.1.122:8006` | — |
 | `pve2` | Proxmox node (ProDesk 2) | `192.168.1.123` | Immich LXC | — |
 | `k3s-master` | control plane | `192.168.1.201` | Ubuntu VM 9001 on `pve` | Terraform + Ansible |
 | `k3s-worker-01` | agent | `192.168.1.202` | Ubuntu VM 9002 on `pve` | Terraform + Ansible |
@@ -50,10 +50,10 @@ k3s and Immich are separate: cluster workloads stay on k3s (`pve`); the photo li
 
 ## Tech stack
 
-- **Proxmox VE** — hypervisor
+- **Proxmox VE 9.2** — hypervisor
 - **Terraform** + `bpg/proxmox` — VM + LXC lifecycle, static IPs
 - **Ansible** — OS baseline, k3s, Docker, Compose deploy
-- **k3s** — lightweight Kubernetes
+- **k3s v1.36** — lightweight Kubernetes (version pinned in `ansible/inventory/group_vars/all.yml`)
 - **Docker Compose** — Immich (server, machine learning, Valkey, Postgres), Homepage
 - **Helm** — `kube-prometheus-stack` (Prometheus + Grafana)
 - **Cloudflare Tunnel** — public access to the portfolio without open ports
@@ -97,10 +97,10 @@ k3s and Immich are separate: cluster workloads stay on k3s (`pve`); the photo li
 
 ## Prerequisites
 
-- Proxmox cluster with nodes `pve` and `pve2`
+- Proxmox VE 9.2 cluster with nodes `pve` and `pve2`
 - Terraform downloads the Ubuntu cloud image and builds template `9000` (`template.tf`), and downloads the Debian LXC template to `pve2`
 - The Homepage and service LXCs on `pve` use `local:vztmpl/debian-13-standard_13.1-2_amd64.tar.zst`, which must already be on `pve` (`pveam download local debian-13-standard_13.1-2_amd64.tar.zst`)
-- Terraform >= 1.10
+- Terraform 1.17 (same version as CI)
 - Ansible (Galaxy roles and collections from `ansible/requirements.yml`)
 - SSH key used by Cloud-Init / LXC `user_account`
 - Proxmox API token (`user@realm!tokenid=secret`)
@@ -135,6 +135,8 @@ terraform apply
 terraform output
 ```
 
+The weekly vzdump job (Sunday 01:00, `local` storage of each node, keep last 2) is `proxmox_backup_job.weekly` in `backup.tf`. Its guest list is built from every VM/LXC defined in Terraform, so a new guest is backed up without editing the job; the unmanaged media LXC `8000` is not included.
+
 SSH checks:
 
 ```bash
@@ -157,10 +159,13 @@ ansible-playbook playbooks/site.yml
 ```
 
 Ansible will:
-1. harden nodes (`common` + `k3s_common`)
+1. harden nodes (`common` + `ssh_hardening` + `k3s_common`); `ssh_hardening` (also in the Immich and Homepage plays) allows only key-based SSH logins
 2. write `/etc/rancher/k3s/config.yaml` (disables Traefik) and install k3s server on master; changing `k3s_version` upgrades in place (workers one at a time)
 3. read the join token from master and join workers automatically
 4. write a ready-to-use kubeconfig to `ansible/.kube/config` (API address rewritten from `127.0.0.1` to the master IP)
+5. delete data dirs of replaced k3s versions (~250 MB each), except `current`, `previous` and dirs still used by running pods
+
+Upgrade k3s one minor version at a time (e.g. 1.34 → 1.35 → 1.36), bumping `k3s_version` and running `site.yml` for each step.
 
 ### 4. Verify cluster
 
@@ -237,19 +242,24 @@ cd ansible   # if not already there
 ansible-playbook playbooks/homepage.yml
 ```
 
-Dashboard: `http://192.168.1.204:3000`. The tiles are rendered from `homepage_services` in `ansible/roles/homepage/defaults/main.yml` (single source of truth). Only services described in the thesis are listed (enforced by a static test). Tiles link through NPM/DNS names where one exists (`proxmox.home`, `proxy.home`, `portfolio.fwojno.com`), but the `siteMonitor` status dot checks each service directly by IP, so a broken proxy does not hide which service is down. The container is stateless — rebuild with `terraform apply` + this playbook.
+Dashboard: `http://192.168.1.204:3000`. The tiles are rendered from `homepage_services` in `ansible/roles/homepage/defaults/main.yml` (single source of truth). Only services described in the thesis are listed (enforced by a static test). Tiles link to each service directly by IP (or its public name, `portfolio.fwojno.com`); the dashboard does not go through a reverse proxy. The container is stateless — rebuild with `terraform apply` + this playbook.
 
-Tiles: Proxmox `pve`/`pve2`, portfolio, Cloudflare Tunnel, Grafana, the three k3s nodes, Immich, Nginx Proxy Manager and Pi-hole. Vaultwarden, Overleaf and the Obsidian DB are intentionally left out (not part of the thesis).
+Tiles: Proxmox `pve`/`pve2`, portfolio, Cloudflare Tunnel, Grafana, the three k3s nodes, Immich and Pi-hole. Vaultwarden, Overleaf and the Obsidian DB are intentionally left out (not part of the thesis).
 
 ### 7. Deploy k3s workloads
 
-Grafana and the portfolio are reachable from the LAN through NodePorts (`http://192.168.1.201:30300`, `:30080`); the router forwards none of them, Internet access still goes only through the Cloudflare Tunnel. Apply with (`helm` is installed on `k3s-master`):
+Grafana and the portfolio are reachable from the LAN through NodePorts (`http://192.168.1.201:30300`, `:30080`); the router forwards none of them, Internet access still goes only through the Cloudflare Tunnel. Apply with:
 
 ```bash
+kubectl create namespace monitoring
+kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
+  --from-file=admin-password=ansible/credentials/grafana_admin_password
 helm upgrade --install kps prometheus-community/kube-prometheus-stack --version 90.0.0 \
-  -n monitoring --create-namespace -f k8s/monitoring/prometheus-values.yml
+  -n monitoring -f k8s/monitoring/prometheus-values.yml
 kubectl apply -f k8s/manifests/
 ```
+
+`tests/measure_rebuild.sh` runs the same steps after a rebuild. Grafana's admin password lives only in `ansible/credentials/grafana_admin_password` (gitignored) and the `grafana-admin` Secret. Grafana has no persistent storage, so it reads the password again on every start. To rotate it, update the file and the Secret, then run `kubectl -n monitoring rollout restart deploy/kps-grafana`.
 
 `cloudflared` reads the tunnel token from the `cloudflared-token` Secret, which is created by hand (`kubectl create secret generic cloudflared-token --from-literal=token=...`) and never stored in git.
 
@@ -291,7 +301,7 @@ Measurements are written to `tests/results/*.json` (gitignored).
 | No open ports, access via tunnel / VPN | `test_no_k8s_service_exposed_outside_cluster`, `test_portfolio_served_through_cloudflare_tunnel`, `test_no_open_ports_on_public_ip`, `test_admin_ssh_over_tailscale` |
 | Secrets outside git | `test_secret_files_never_committed`, `test_no_secret_literals_in_tracked_files`, `test_ansible_vault_files_are_encrypted` |
 | Off-site backup restorable | `test_immich_backup_covers_originals_and_db_dumps_only`, `test_immich_backup_secrets_not_in_git`, `test_last_backup_succeeded_and_is_recent`, `test_restore_db_dumps_from_b2` |
-| Dashboard shows the thesis services | `test_homepage_shows_exactly_the_thesis_services`, `test_homepage_status_checks_bypass_the_reverse_proxy`, `test_homepage_dashboard_up`, `test_k3s_web_services_reachable_on_lan_nodeports` |
+| Dashboard shows the thesis services | `test_homepage_shows_exactly_the_thesis_services`, `test_homepage_dashboard_up`, `test_k3s_web_services_reachable_on_lan_nodeports` |
 | Unprivileged LXC, pod resource limits | `test_immich_lxc_is_unprivileged`, `test_every_k3s_container_has_resource_limits`, `test_pods_stay_within_limits` |
 | CPU / RAM usage, VM vs LXC overhead | `test_cluster_cpu_and_ram_have_headroom`, `test_lxc_shares_host_kernel_vm_has_its_own`, `test_vm_vs_lxc_baseline_overhead`, `test_lxc_restarts_faster_than_vm` |
 | Node failure, updates, recovery time | `test_worker_node_failure_and_recovery`, `test_rolling_update_without_downtime`, `test_immich_stack_update` |
@@ -309,3 +319,5 @@ Optional env vars for live tests: `PORTFOLIO_URL`, `HOMELAB_PUBLIC_IP` (run from
 - k8s NodePorts (`30080`, `30300`) are LAN-only and explicitly allow-listed in `test_no_k8s_service_exposed_outside_cluster`; `test_no_open_ports_on_public_ip` checks them from outside
 - B2 application key and restic password live in `ansible/credentials/` (gitignored); data is encrypted by restic before it leaves the LAN, and the key is restricted to one bucket
 - Homepage has no API keys or widget secrets — status dots use plain HTTP checks
+- SSH: key-only on every Ansible-managed host (`ssh_hardening`); the Proxmox hosts, Raspberry Pi and other LXCs are configured outside this repo
+- Images pinned: `cloudflared` by version + digest, `kube-prometheus-stack` chart by version

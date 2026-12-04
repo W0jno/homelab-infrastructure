@@ -3,13 +3,23 @@
 # DESTROYS and recreates the k3s VMs, then redeploys everything from this repo and times each phase.
 # The Immich LXC is never touched (prevent_destroy). Run from a machine inside the LAN.
 #
+# Needs terraform, ansible-playbook, kubectl and helm on the local machine.
+#
 # Usage: CLOUDFLARED_TOKEN=... tests/measure_rebuild.sh --yes
 set -euo pipefail
 
 [[ "${1:-}" == "--yes" ]] || { echo "This destroys the k3s cluster. Re-run with --yes." >&2; exit 1; }
 : "${CLOUDFLARED_TOKEN:?set CLOUDFLARED_TOKEN (tunnel token, not stored in git)}"
+for tool in terraform ansible-playbook kubectl helm; do
+  command -v "$tool" >/dev/null || { echo "missing: $tool" >&2; exit 1; }
+done
 
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
+# Chart version deployed in the cluster; single source of truth is the CI workflow that renders it.
+KPS_VERSION="$(sed -n 's/^ *KPS_CHART_VERSION: *"\([^"]*\)".*/\1/p' "$REPO/.github/workflows/manifests.yml")"
+[[ -n "$KPS_VERSION" ]] || { echo "KPS_CHART_VERSION not found in manifests.yml" >&2; exit 1; }
+GRAFANA_PASSWORD_FILE="$REPO/ansible/credentials/grafana_admin_password"  # gitignored
+[[ -s "$GRAFANA_PASSWORD_FILE" ]] || { echo "missing $GRAFANA_PASSWORD_FILE" >&2; exit 1; }
 TF="$REPO/terraform/environments/production"
 export KUBECONFIG="$REPO/ansible/.kube/config"
 RESULTS="$REPO/tests/results"; mkdir -p "$RESULTS"
@@ -39,18 +49,28 @@ deploy_manifests() {
   kubectl rollout status deployment/cloudflared-deployment --timeout=600s
 }
 
+deploy_monitoring() {
+  kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
+  kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
+    --from-file=admin-password="$GRAFANA_PASSWORD_FILE" --dry-run=client -o yaml | kubectl apply -f -
+  helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
+  helm upgrade --install kps prometheus-community/kube-prometheus-stack --version "$KPS_VERSION" \
+    -n monitoring -f "$REPO/k8s/monitoring/prometheus-values.yml" --wait --timeout 15m
+}
+
 TOTAL_START=$SECONDS
 phase terraform_destroy terraform -chdir="$TF" destroy -auto-approve -target=proxmox_virtual_environment_vm.k3s
 phase terraform_apply   terraform -chdir="$TF" apply -auto-approve
 phase vms_boot          wait_ssh
 phase ansible_k3s       bash -c "cd '$REPO/ansible' && ansible-playbook playbooks/site.yml"
 phase k8s_workloads     deploy_manifests
+phase monitoring        deploy_monitoring
 T[total_rebuild]=$((SECONDS - TOTAL_START))
 
 {
   echo "{"
   echo "  \"measured_at\": \"$(date -Iseconds)\","
-  for k in terraform_destroy terraform_apply vms_boot ansible_k3s k8s_workloads; do
+  for k in terraform_destroy terraform_apply vms_boot ansible_k3s k8s_workloads monitoring; do
     echo "  \"${k}_s\": ${T[$k]},"
   done
   echo "  \"total_rebuild_s\": ${T[total_rebuild]}"

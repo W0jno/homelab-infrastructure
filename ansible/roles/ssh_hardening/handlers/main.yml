@@ -1,0 +1,6 @@
+# restart, not reload: on Debian 13 sshd is socket-activated and SIGHUP re-exec
+# fails with "Cannot bind any address". Open sessions survive a restart.
+- name: Restart sshd
+  ansible.builtin.service:
+    name: ssh
+    state: restarted

@@ -1,0 +1,7 @@
+# {{ ansible_managed }}
+# sshd keeps the first value it reads and Include comes first in sshd_config,
+# so this file (lowest number in sshd_config.d) wins over cloud-init / distro defaults.
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+PermitRootLogin prohibit-password
+PubkeyAuthentication yes

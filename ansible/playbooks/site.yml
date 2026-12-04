@@ -3,6 +3,7 @@
   become: true
   roles:
     - common
+    - ssh_hardening
     - k3s_common
 
 - name: Configure k3s master
@@ -17,3 +18,30 @@
   serial: 1 # upgrade/restart one agent at a time
   roles:
     - k3s_worker
+
+# Every k3s upgrade unpacks a new data dir (~250 MB); k3s itself keeps all of them.
+# Dirs still used by a running process (containerd-shim of pods started before the
+# upgrade) are kept until those pods restart, so a later run removes them.
+- name: Remove data of replaced k3s versions
+  hosts: k3s_cluster
+  become: true
+  tasks:
+    - name: Delete k3s data dirs other than current and previous
+      ansible.builtin.shell:
+        cmd: |
+          set -euo pipefail
+          cd /var/lib/rancher/k3s/data
+          [[ -L current ]] || exit 0
+          in_use=$(for p in /proc/[0-9]*/exe; do readlink "$p" 2>/dev/null || true; done \
+            | sed -n 's#^\(/var/lib/rancher/k3s/data/[^/]*\)/.*#\1#p' | sort -u | tr '\n' ' ')
+          keep=" $(readlink -f current) $(readlink -f previous) $in_use "
+          for d in /var/lib/rancher/k3s/data/*/; do
+            d=${d%/}
+            [[ -d $d/bin ]] || continue
+            [[ $keep == *" $d "* ]] && continue
+            rm -rf -- "$d"
+            echo "removed $d"
+          done
+        executable: /bin/bash
+      register: k3s_data_prune
+      changed_when: "'removed' in k3s_data_prune.stdout"

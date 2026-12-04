@@ -23,8 +23,16 @@
     state: present
     reload: true
 
+- name: Check for the k3s install script
+  ansible.builtin.stat:
+    path: /usr/local/src/k3s-install.sh
+  register: k3s_common_install_script
+
+# get_url never re-downloads an existing file (force: false), but in --check mode it
+# reports "changed" anyway; skipping it when present keeps --check honest.
 - name: Download k3s install script
   ansible.builtin.get_url:
     url: https://get.k3s.io
     dest: /usr/local/src/k3s-install.sh
     mode: "0755"
+  when: not k3s_common_install_script.stat.exists

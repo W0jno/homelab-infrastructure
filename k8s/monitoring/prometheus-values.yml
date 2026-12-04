@@ -6,6 +6,13 @@ grafana:
     nodePort: 30300
   persistence:
     enabled: false
+  # Admin login comes from a Secret created outside git (tests/measure_rebuild.sh,
+  # password file ansible/credentials/grafana_admin_password). Without persistence
+  # Grafana re-reads it on every pod start, so rotating = update Secret + restart.
+  admin:
+    existingSecret: grafana-admin
+    userKey: admin-user
+    passwordKey: admin-password
   grafana.ini:
     plugins:
       preinstall_disabled: true

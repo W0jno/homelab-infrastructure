@@ -64,7 +64,7 @@ def test_homepage_playbook_targets_only_homepage_and_uses_docker():
 THESIS_TILES = {
     "pve", "pve2",
     "Portfolio", "Cloudflare Tunnel", "Grafana", "k3s-master", "k3s-worker-01", "k3s-worker-02",
-    "Immich", "Nginx Proxy Manager", "Pi-hole",
+    "Immich", "Pi-hole",
 }
 
 
@@ -73,16 +73,6 @@ def test_homepage_shows_exactly_the_thesis_services():
     tiles = {item["name"] for group in defaults["homepage_services"] for item in group["items"]}
     assert tiles == THESIS_TILES
     assert re.fullmatch(r"v\d+\.\d+\.\d+", defaults["homepage_version"])
-
-
-def test_homepage_status_checks_bypass_the_reverse_proxy():
-    """Tiles may link through NPM/DNS names, but status dots check services directly by IP."""
-    defaults = load_yaml_docs(REPO / "ansible/roles/homepage/defaults/main.yml")[0]
-    for group in defaults["homepage_services"]:
-        for item in group["items"]:
-            target = item.get("monitor_url", item.get("href", ""))
-            if ".home" in target:
-                raise AssertionError(f"{item['name']} is monitored through the proxy: {target}")
 
 
 def test_k3s_web_services_exposed_on_lan_nodeports():
@@ -117,9 +107,23 @@ def test_workers_join_master_from_inventory():
     assert "hostvars[groups['k3s_master'][0]]['k3s_master_node_token']" in worker_tasks
 
 
-def test_k3s_version_is_pinned():
+# Oldest Kubernetes minor still supported upstream (k3s follows it); bump when it goes EOL.
+MIN_SUPPORTED_K3S_MINOR = 35
+
+
+def test_k3s_version_is_pinned_and_supported():
     all_vars = load_yaml_docs(REPO / "ansible/inventory/group_vars/all.yml")[0]
-    assert re.fullmatch(r"v\d+\.\d+\.\d+\+k3s\d+", all_vars["k3s_version"])
+    m = re.fullmatch(r"v1\.(\d+)\.\d+\+k3s\d+", all_vars["k3s_version"])
+    assert m, all_vars["k3s_version"]
+    assert int(m.group(1)) >= MIN_SUPPORTED_K3S_MINOR, f"k3s {all_vars['k3s_version']} is out of support"
+
+
+def test_rebuild_script_redeploys_monitoring():
+    """measure_rebuild.sh must bring back Prometheus/Grafana, not only the k8s manifests."""
+    script = (REPO / "tests/measure_rebuild.sh").read_text()
+    assert "helm upgrade --install kps prometheus-community/kube-prometheus-stack" in script
+    assert "-f \"$REPO/k8s/monitoring/prometheus-values.yml\"" in script
+    assert "phase monitoring" in script
 
 
 def test_immich_stack_has_expected_services(compose):

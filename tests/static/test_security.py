@@ -169,3 +169,36 @@ def test_immich_backup_is_encrypted_over_https():
     env = (REPO / "ansible/roles/immich_backup/templates/immich.env.j2").read_text()
     assert "RESTIC_PASSWORD_FILE" in env and "RESTIC_PASSWORD=" not in env
 
+
+
+def test_third_party_images_are_pinned(k8s_docs):
+    """No :latest; cloudflared is pinned to a release and digest, so a rebuild runs the tested binary."""
+    for doc in k8s_docs:
+        if doc["kind"] != "Deployment":
+            continue
+        for c in doc["spec"]["template"]["spec"]["containers"]:
+            image = c["image"].split("@")[0]
+            assert ":" in image and not image.endswith(":latest"), c["image"]
+    dep = next(d for d in k8s_docs if d["metadata"]["name"] == "cloudflared-deployment")
+    assert re.fullmatch(r"cloudflare/cloudflared:\d{4}\.\d+\.\d+@sha256:[0-9a-f]{64}",
+                        dep["spec"]["template"]["spec"]["containers"][0]["image"])
+
+
+def test_ssh_is_key_only_on_every_managed_host():
+    conf = (REPO / "ansible/roles/ssh_hardening/templates/sshd-key-only.conf.j2").read_text()
+    for line in ("PasswordAuthentication no", "KbdInteractiveAuthentication no", "PermitRootLogin prohibit-password"):
+        assert line in conf.splitlines(), line
+    for playbook in ("site.yml", "immich.yml", "homepage.yml"):
+        roles = [r if isinstance(r, str) else r["role"]
+                 for p in load_yaml_docs(REPO / "ansible/playbooks" / playbook)[0] for r in p.get("roles", [])]
+        assert "ssh_hardening" in roles, playbook
+
+
+def test_grafana_admin_password_comes_from_secret():
+    """Not the chart default and not in git: read from the grafana-admin Secret."""
+    grafana = load_yaml_docs(REPO / "k8s/monitoring/prometheus-values.yml")[0]["grafana"]
+    assert "adminPassword" not in grafana
+    assert grafana["admin"]["existingSecret"] == "grafana-admin"
+    res = subprocess.run(["git", "check-ignore", "-q", "--no-index", "ansible/credentials/grafana_admin_password"],
+                         cwd=REPO, check=False)
+    assert res.returncode == 0
