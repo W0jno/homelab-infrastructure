@@ -1,3 +1,21 @@
+# k3s creates this directory itself, but on a fresh node the drop-in is written before k3s is installed.
+- name: Ensure kubelet drop-in directory
+  ansible.builtin.file:
+    path: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Write kubelet config drop-in
+  ansible.builtin.copy:
+    dest: /var/lib/rancher/k3s/agent/etc/kubelet.conf.d/50-ansible.conf
+    content: |
+      # Managed by Ansible. Merged by kubelet over k3s defaults (00-k3s-defaults.conf).
+      apiVersion: kubelet.config.k8s.io/v1beta1
+      kind: KubeletConfiguration
+      {{ k3s_kubelet_config | to_nice_yaml(indent=2) }}
+    mode: "0600"
+  notify: Restart k3s agent
+
 - name: Read installed k3s version
   ansible.builtin.command: /usr/local/bin/k3s --version
   register: k3s_worker_installed
@@ -20,3 +38,6 @@
     name: k3s-agent
     state: started
     enabled: true
+
+- name: Apply k3s agent config
+  ansible.builtin.meta: flush_handlers

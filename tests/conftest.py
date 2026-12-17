@@ -47,6 +47,8 @@ def record():
     def _record(name, data):
         data = {"measured_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **data}
         (RESULTS_DIR / f"{name}.json").write_text(json.dumps(data, indent=2))
+        with open(RESULTS_DIR / f"{name}.jsonl", "a") as history:
+            history.write(json.dumps(data) + "\n")
         print(f"\n[{name}] {json.dumps(data)}")
 
     return _record

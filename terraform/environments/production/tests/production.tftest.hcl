@@ -175,7 +175,7 @@ run "weekly_backup_covers_every_guest_in_code" {
   }
 
   assert {
-    condition     = proxmox_backup_job.weekly.enabled && proxmox_backup_job.weekly.prune_backups["keep-last"] == "2"
-    error_message = "The backup job must be enabled and keep the last 2 backups."
+    condition     = proxmox_backup_job.weekly.enabled && proxmox_backup_job.weekly.prune_backups["keep-last"] == "1"
+    error_message = "The backup job must be enabled and keep the last backup."
   }
 }

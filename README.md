@@ -254,6 +254,9 @@ Grafana and the portfolio are reachable from the LAN through NodePorts (`http://
 kubectl create namespace monitoring
 kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
   --from-file=admin-password=ansible/credentials/grafana_admin_password
+kubectl -n monitoring create configmap homelab-overview \
+  --from-file=k8s/monitoring/dashboards/homelab-overview.json
+kubectl -n monitoring label configmap homelab-overview grafana_dashboard=1  # loaded by the Grafana sidecar
 helm upgrade --install kps prometheus-community/kube-prometheus-stack --version 90.0.0 \
   -n monitoring -f k8s/monitoring/prometheus-values.yml
 kubectl apply -f k8s/manifests/

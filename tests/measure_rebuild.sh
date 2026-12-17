@@ -35,9 +35,12 @@ phase() {  # phase <name> <command...>
   echo "    $name: ${T[$name]}s"
 }
 
-wait_ssh() {
+wait_ssh() {  # SSH up and cloud-init finished (it holds the apt lock on first boot)
+  local ssh_opts=(-i ~/.ssh/proxmox_terraform -o BatchMode=yes -o ConnectTimeout=5
+                  -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR)
   for ip in "${NODES[@]}"; do
     until nc -z -w 2 "$ip" 22; do sleep 2; done
+    until ssh "${ssh_opts[@]}" "ubuntu@$ip" 'cloud-init status --wait >/dev/null; [ $? -ne 1 ]'; do sleep 5; done
   done
 }
 
@@ -53,6 +56,10 @@ deploy_monitoring() {
   kubectl create namespace monitoring --dry-run=client -o yaml | kubectl apply -f -
   kubectl -n monitoring create secret generic grafana-admin --from-literal=admin-user=admin \
     --from-file=admin-password="$GRAFANA_PASSWORD_FILE" --dry-run=client -o yaml | kubectl apply -f -
+  # Grafana's sidecar loads every ConfigMap labelled grafana_dashboard=1.
+  kubectl -n monitoring create configmap homelab-overview \
+    --from-file="$REPO/k8s/monitoring/dashboards/homelab-overview.json" --dry-run=client -o yaml \
+    | kubectl label --local -f - grafana_dashboard=1 -o yaml | kubectl apply -f -
   helm repo add prometheus-community https://prometheus-community.github.io/helm-charts --force-update
   helm upgrade --install kps prometheus-community/kube-prometheus-stack --version "$KPS_VERSION" \
     -n monitoring -f "$REPO/k8s/monitoring/prometheus-values.yml" --wait --timeout 15m
@@ -76,6 +83,9 @@ T[total_rebuild]=$((SECONDS - TOTAL_START))
   echo "  \"total_rebuild_s\": ${T[total_rebuild]}"
   echo "}"
 } | tee "$RESULTS/rebuild.json"
+# Keep every run: one JSON line per rebuild (before the verification below, which may fail under set -e).
+python3 -c 'import json, sys; print(json.dumps(json.load(open(sys.argv[1]))))' \
+  "$RESULTS/rebuild.json" >> "$RESULTS/rebuild.jsonl"
 
 echo "==> verifying with the live test suite"
 cd "$REPO/tests" && pytest --live live/test_functional.py

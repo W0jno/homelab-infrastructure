@@ -4,3 +4,10 @@ ansible_ssh_private_key_file: ~/.ssh/proxmox_terraform
 k3s_version: "v1.36.6+k3s1"
 k3s_timeout: 120
 k3s_kubeconfig_local_path: "{{ playbook_dir }}/../.kube/config"
+
+# Kubelet settings merged by kubelet from its drop-in dir (k3s passes --config-dir).
+# Graceful node shutdown: on reboot/poweroff kubelet stops pods before the node goes down,
+# so cloudflared unregisters from Cloudflare and Services drop the endpoints in time.
+k3s_kubelet_config:
+  shutdownGracePeriod: 30s
+  shutdownGracePeriodCriticalPods: 10s

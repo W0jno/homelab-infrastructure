@@ -1,3 +1,11 @@
+# On a freshly cloned VM cloud-init still installs packages and holds the apt lock.
+# rc 2 = finished with recoverable errors, still safe to continue.
+- name: Wait for cloud-init to finish
+  ansible.builtin.command: cloud-init status --wait
+  register: common_cloud_init
+  changed_when: false
+  failed_when: common_cloud_init.rc not in [0, 2]
+
 - name: Update cache
   ansible.builtin.apt:
     update_cache: true

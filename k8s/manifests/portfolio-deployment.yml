@@ -6,12 +6,19 @@ spec:
   selector:
     matchLabels:
       app: portfolio
-  replicas: 1 # change later
+  replicas: 2 # one per node: a node reboot must not take the site down
   template:
     metadata:
       labels:
         app: portfolio
     spec:
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              app: portfolio
       securityContext:
         runAsNonRoot: true
         runAsUser: 1001 # "nextjs" user of the image

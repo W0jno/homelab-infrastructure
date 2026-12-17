@@ -4,6 +4,8 @@ metadata:
   name: cloudflared-deployment
 spec:
   replicas: 2
+  # A new replica must hold its tunnel connections for a while before an old one stops.
+  minReadySeconds: 10
   selector:
     matchLabels:
       pod: cloudflared
@@ -12,6 +14,14 @@ spec:
       labels:
         pod: cloudflared
     spec:
+      # Replicas on different nodes, so losing one node keeps the tunnel up.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: DoNotSchedule
+          labelSelector:
+            matchLabels:
+              pod: cloudflared
       securityContext:
         runAsNonRoot: true
         runAsUser: 65532 # distroless "nonroot" user of the image
@@ -55,6 +65,13 @@ spec:
             - --metrics
             - 0.0.0.0:2000
             - run
+          # Ready only once connected to Cloudflare, so a rollout never leaves the tunnel without connectors.
+          readinessProbe:
+            httpGet:
+              path: /ready
+              port: 2000
+            periodSeconds: 2
+            failureThreshold: 1
           livenessProbe:
             httpGet:
               # Cloudflared has a /ready endpoint which returns 200 if and only if

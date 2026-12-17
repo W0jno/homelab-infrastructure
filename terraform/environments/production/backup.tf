@@ -23,7 +23,7 @@ resource "proxmox_backup_job" "weekly" {
   notes_template = "{{guestname}}"
   vmid           = local.backup_vmids
   prune_backups = {
-    keep-last = "2"
+    keep-last = "1"
   }
   fleecing = {
     enabled = false
